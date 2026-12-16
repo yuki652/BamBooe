@@ -135,6 +135,19 @@ final class PlayerBody implements Body {
 				&& Math.abs(pitchToTop(cell) - player().getXRot()) < PLACE_ANGLE;
 	}
 
+	/** Turns towards any point; true once looking at it. */
+	boolean lookAt(Vec3 target) {
+		Vec3 eye = player().getEyePosition();
+		double dx = target.x - eye.x;
+		double dz = target.z - eye.z;
+		double flat = Math.hypot(dx, dz);
+		float yaw = flat < 0.4 ? player().getYRot() : yawTo(dx, dz);
+		float pitch = (float) -Math.toDegrees(Math.atan2(target.y - eye.y, flat));
+		turn.aimAt(yaw, pitch);
+		return Math.abs(SmoothTurn.wrap(yaw - player().getYRot())) < PLACE_ANGLE
+				&& Math.abs(pitch - player().getXRot()) < PLACE_ANGLE;
+	}
+
 	private float yawToTop(Cell cell) {
 		double dx = cell.x() + 0.5 - x();
 		double dz = cell.z() + 0.5 - z();
