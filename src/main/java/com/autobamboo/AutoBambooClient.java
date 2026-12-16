@@ -30,6 +30,11 @@ public final class AutoBambooClient implements ClientModInitializer {
 	private static final int MAX_AREA = 20_000;
 	private static final int MAX_HEIGHT = 16;
 	private static final int DEFAULT_SPEED = 5;
+	private static final int DEFAULT_RESTOCK = 1;
+	private static final int MAX_RESTOCK = 27;
+	private static final double MAX_START_DISTANCE = 100.0;
+	private static final String SPEED_FILE = "autobamboo-speed.txt";
+	private static final String RESTOCK_FILE = "autobamboo-restock.txt";
 	private static final int REFRESH_TICKS = 5;
 
 	private final BlockPos[] marks = new BlockPos[2];
@@ -41,11 +46,16 @@ public final class AutoBambooClient implements ClientModInitializer {
 	/** The planter is kept while stopped, so /plant start can carry on from the same place. */
 	private boolean running;
 	private int speed = DEFAULT_SPEED;
+	/** Stacks to take per trip; 0 switches restocking off. */
+	private int restockStacks = DEFAULT_RESTOCK;
+	/** Set only while fetching bamboo. */
+	private Restocker restocker;
 	private int refreshTimer;
 
 	@Override
 	public void onInitializeClient() {
-		speed = loadSpeed();
+		speed = loadNumber(SPEED_FILE, 1, 10, DEFAULT_SPEED);
+		restockStacks = loadNumber(RESTOCK_FILE, 0, MAX_RESTOCK, DEFAULT_RESTOCK);
 		HighlightRenderer.register();
 		ClientCommandRegistrationCallback.EVENT.register((dispatcher, buildContext) -> registerCommands(dispatcher));
 		LevelExtractionEvents.END_EXTRACTION.register(context -> {
@@ -55,6 +65,11 @@ public final class AutoBambooClient implements ClientModInitializer {
 		});
 		ClientTickEvents.START_LEVEL_TICK.register(this::tick);
 		ClientTickEvents.END_CLIENT_TICK.register(minecraft -> {
+			// The trip to the stock may lead through another dimension and back.
+			if (restocker != null && minecraft.level != null) {
+				return;
+			}
+
 			// Left the world, or changed dimension: the marks no longer mean anything.
 			if (markedLevel != null && minecraft.level != markedLevel) {
 				clear();
@@ -81,6 +96,9 @@ public final class AutoBambooClient implements ClientModInitializer {
 							? "[ไผ่] หยุดแล้ว พิมพ์ /plant start เพื่อปลูกต่อจากจุดเดิม" : "[ไผ่] ไม่ได้กำลังปลูกอยู่"));
 					return 1;
 				}))
+				.then(ClientCommands.literal("restock")
+						.then(ClientCommands.argument("stacks", IntegerArgumentType.integer(0, MAX_RESTOCK)).executes(context ->
+								changeRestock(context.getSource(), IntegerArgumentType.getInteger(context, "stacks")))))
 				.then(ClientCommands.literal("speed")
 						.then(ClientCommands.argument("1-10", IntegerArgumentType.integer(1, 10)).executes(context ->
 								changeSpeed(context.getSource(), IntegerArgumentType.getInteger(context, "1-10"))))));
@@ -145,6 +163,14 @@ public final class AutoBambooClient implements ClientModInitializer {
 			return 1;
 		}
 
+		double awayX = Math.max(region.minX() - source.getPlayer().getX(), source.getPlayer().getX() - region.maxX());
+		double awayZ = Math.max(region.minZ() - source.getPlayer().getZ(), source.getPlayer().getZ() - region.maxZ());
+
+		if (Math.max(awayX, awayZ) > MAX_START_DISTANCE) {
+			source.sendError(Component.literal("[ไผ่] อยู่ไกลจากพื้นที่ปลูกเกินไป กลับไปใกล้ ๆ ก่อน"));
+			return 0;
+		}
+
 		if (planter != null) {
 			planter.resume();
 			running = true;
@@ -169,32 +195,52 @@ public final class AutoBambooClient implements ClientModInitializer {
 			body.setSpeed(speed);
 		}
 
-		try {
-			Files.writeString(speedFile(), Integer.toString(speed));
-		} catch (IOException e) {
-			source.sendError(Component.literal("[ไผ่] บันทึกค่าไม่ได้ ใช้ได้แค่รอบนี้"));
-		}
-
+		saveNumber(source, SPEED_FILE, speed);
 		source.sendFeedback(Component.literal("[ไผ่] ความเร็วหันกล้อง: " + speed + " (1 = ช้านุ่ม, 10 = เร็ว)"));
 		return 1;
 	}
 
-	private static int loadSpeed() {
+	private int changeRestock(FabricClientCommandSource source, int stacks) {
+		restockStacks = stacks;
+		saveNumber(source, RESTOCK_FILE, stacks);
+		source.sendFeedback(Component.literal(stacks == 0 ? "[ไผ่] ปิดการเติมไผ่อัตโนมัติแล้ว"
+				: "[ไผ่] ไผ่หมดแล้วจะไป /home stock หยิบครั้งละ " + stacks + " สแตก"));
+		return 1;
+	}
+
+	private static void saveNumber(FabricClientCommandSource source, String file, int value) {
 		try {
-			return Math.clamp(Integer.parseInt(Files.readString(speedFile()).trim()), 1, 10);
-		} catch (IOException | NumberFormatException e) {
-			return DEFAULT_SPEED; // no setting saved yet
+			Files.writeString(configFile(file), Integer.toString(value));
+		} catch (IOException e) {
+			source.sendError(Component.literal("[ไผ่] บันทึกค่าไม่ได้ ใช้ได้แค่รอบนี้"));
 		}
 	}
 
-	private static Path speedFile() {
-		return FabricLoader.getInstance().getConfigDir().resolve("autobamboo-speed.txt");
+	private static int loadNumber(String file, int min, int max, int fallback) {
+		try {
+			return Math.clamp(Integer.parseInt(Files.readString(configFile(file)).trim()), min, max);
+		} catch (IOException | NumberFormatException e) {
+			return fallback; // no setting saved yet
+		}
+	}
+
+	private static Path configFile(String file) {
+		return FabricLoader.getInstance().getConfigDir().resolve(file);
 	}
 
 	private void tick(ClientLevel level) {
 		LocalPlayer player = Minecraft.getInstance().player;
 
-		if (level != markedLevel || player == null) {
+		if (player == null) {
+			return;
+		}
+
+		if (restocker != null) {
+			tickRestock(level, player);
+			return;
+		}
+
+		if (level != markedLevel) {
 			return;
 		}
 
@@ -207,6 +253,10 @@ public final class AutoBambooClient implements ClientModInitializer {
 				body.updateTurn();
 				planter.tick();
 				reportIfFinished(player);
+
+				if (restocker != null) {
+					return;
+				}
 			}
 		}
 
@@ -219,10 +269,46 @@ public final class AutoBambooClient implements ClientModInitializer {
 		}
 	}
 
+	private void tickRestock(ClientLevel level, LocalPlayer player) {
+		if (!player.isAlive()) {
+			pause();
+			return;
+		}
+
+		body.updateTurn();
+		Restocker.Result result = restocker.tick();
+
+		if (result == Restocker.Result.RUNNING) {
+			return;
+		}
+
+		String problem = restocker.problem();
+		restocker = null;
+
+		if (level.dimension() == markedLevel.dimension()) {
+			markedLevel = level; // a new object after travelling through another dimension
+		}
+
+		if (result == Restocker.Result.READY) {
+			planter.resume();
+			player.sendSystemMessage(Component.literal("[ไผ่] เติมไผ่แล้ว ปลูกต่อ"));
+		} else {
+			pause();
+			player.sendSystemMessage(Component.literal("[ไผ่] เติมไผ่ไม่สำเร็จ: " + problem + " - หยุดไว้ก่อน พิมพ์ /plant start เพื่อทำต่อ"));
+		}
+	}
+
 	private void reportIfFinished(LocalPlayer player) {
 		Planter.State state = planter.state();
 
 		if (state == Planter.State.RUNNING) {
+			return;
+		}
+
+		if (state == Planter.State.OUT_OF_BAMBOO && restockStacks > 0) {
+			HighlightRenderer.show(List.of()); // the squares would be meaningless while away
+			restocker = new Restocker(new RestockPort(Minecraft.getInstance(), body), restockStacks);
+			player.sendSystemMessage(Component.literal("[ไผ่] ไผ่หมด ไปเติมที่ /home stock"));
 			return;
 		}
 
@@ -280,6 +366,7 @@ public final class AutoBambooClient implements ClientModInitializer {
 			body.stopWalking();
 		}
 
+		restocker = null;
 		running = false;
 	}
 
