@@ -41,6 +41,9 @@ public final class AutoBambooClient implements ClientModInitializer {
 	private static final String SPEED_FILE = "autobamboo-speed.txt";
 	private static final int MODE_STOCK = 1;
 	private static final int MODE_ORDER = 2;
+	private static final int DEFAULT_ORDER_AMOUNT = 640;
+	private static final int MAX_ORDER_AMOUNT = 2304;
+	private static final String AMOUNT_FILE = "autobamboo-order-amount.txt";
 	private static final String MODE_FILE = "autobamboo-restock-mode.txt";
 	private static final String RESTOCK_FILE = "autobamboo-restock.txt";
 	private static final int CLOSE_MENUS_TICKS = 100;
@@ -61,6 +64,8 @@ public final class AutoBambooClient implements ClientModInitializer {
 	/** Stacks to take per trip; 0 switches restocking off. */
 	private int restockStacks = DEFAULT_RESTOCK;
 	private int restockMode = MODE_STOCK;
+	/** How much bamboo to ask for through /order. */
+	private int orderAmount = DEFAULT_ORDER_AMOUNT;
 	/** Set only while fetching bamboo. */
 	private Restock restocker;
 	/** While above zero, a late menu from /order is closed again instead of waited for. */
@@ -71,6 +76,7 @@ public final class AutoBambooClient implements ClientModInitializer {
 	public void onInitializeClient() {
 		speed = loadNumber(SPEED_FILE, 1, 10, DEFAULT_SPEED);
 		restockMode = loadNumber(MODE_FILE, MODE_STOCK, MODE_ORDER, MODE_STOCK);
+		orderAmount = loadNumber(AMOUNT_FILE, 1, MAX_ORDER_AMOUNT, DEFAULT_ORDER_AMOUNT);
 		restockStacks = loadNumber(RESTOCK_FILE, 0, MAX_RESTOCK, DEFAULT_RESTOCK);
 		HighlightRenderer.register();
 		ClientCommandRegistrationCallback.EVENT.register((dispatcher, buildContext) -> registerCommands(dispatcher));
@@ -105,7 +111,12 @@ public final class AutoBambooClient implements ClientModInitializer {
 
 		dispatcher.register(ClientCommands.literal("restock")
 				.then(ClientCommands.literal("1").executes(context -> changeMode(context.getSource(), MODE_STOCK)))
-				.then(ClientCommands.literal("2").executes(context -> changeMode(context.getSource(), MODE_ORDER))));
+				.then(ClientCommands.literal("2").executes(context -> changeMode(context.getSource(), MODE_ORDER))
+						.then(ClientCommands.argument("amount", IntegerArgumentType.integer(1, MAX_ORDER_AMOUNT)).executes(context -> {
+							orderAmount = IntegerArgumentType.getInteger(context, "amount");
+							saveNumber(context.getSource(), AMOUNT_FILE, orderAmount);
+							return changeMode(context.getSource(), MODE_ORDER);
+						}))));
 
 		dispatcher.register(ClientCommands.literal("plant")
 				.then(ClientCommands.literal("start").executes(context -> start(context.getSource())))
@@ -233,8 +244,13 @@ public final class AutoBambooClient implements ClientModInitializer {
 		}
 
 		source.sendFeedback(Component.literal("[ไผ่] เติมไผ่แบบที่ " + mode + ": " + modeName()
-				+ " หยิบครั้งละ " + restockStacks + " สแตก"));
+				+ amountText()));
 		return 1;
+	}
+
+	private String amountText() {
+		return restockMode == MODE_ORDER ? " ครั้งละ " + orderAmount + " อัน (เปลี่ยน: /restock 2 จำนวน)"
+				: " ครั้งละ " + restockStacks + " สแตก";
 	}
 
 	private String modeName() {
@@ -245,7 +261,7 @@ public final class AutoBambooClient implements ClientModInitializer {
 		restockStacks = stacks;
 		saveNumber(source, RESTOCK_FILE, stacks);
 		source.sendFeedback(Component.literal(stacks == 0 ? "[ไผ่] ปิดการเติมไผ่อัตโนมัติแล้ว"
-				: "[ไผ่] ไผ่หมดแล้วจะใช้ " + modeName() + " หยิบครั้งละ " + stacks + " สแตก"));
+				: "[ไผ่] ไผ่หมดแล้วจะใช้ " + modeName() + amountText()));
 		return 1;
 	}
 
@@ -362,7 +378,7 @@ public final class AutoBambooClient implements ClientModInitializer {
 		if (state == Planter.State.OUT_OF_BAMBOO && restockStacks > 0) {
 			HighlightRenderer.show(List.of()); // the squares would be meaningless while away
 			restocker = restockMode == MODE_ORDER
-					? new OrderCollector(new OrderPort(Minecraft.getInstance()), restockStacks)
+					? new OrderCollector(new OrderPort(Minecraft.getInstance()), orderAmount)
 					: new Restocker(new RestockPort(Minecraft.getInstance(), body), restockStacks);
 			player.sendSystemMessage(Component.literal("[ไผ่] ไผ่หมด กำลังเติมด้วย " + modeName()));
 			return;

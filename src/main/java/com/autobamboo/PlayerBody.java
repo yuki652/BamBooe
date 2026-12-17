@@ -109,16 +109,54 @@ final class PlayerBody implements Body {
 		double heading = Math.toRadians(player.getYRot());
 		double distance = Math.hypot(x - x(), z - z());
 		boolean safe = !dangerTowards(x() - Math.sin(heading) * distance, z() + Math.cos(heading) * distance);
-		client.options.keyUp.setDown(facing && safe);
+		press(facing && safe, false, false, false);
+		return facing;
+	}
+
+	@Override
+	public void stepBack(double x, double z, Cell next) {
+		LocalPlayer player = player();
+		double dx = x - x();
+		double dz = z - z();
+		Vec3 eyeThere = player.getEyePosition().add(dx, 0.0, dz);
+		Vec3 target = topOf(next);
+		double lookX = target.x - eyeThere.x;
+		double lookZ = target.z - eyeThere.z;
+		turn.aimAt(yawTo(lookX, lookZ), -Math.toDegrees(Math.atan2(target.y - eyeThere.y, Math.hypot(lookX, lookZ))));
+		player.setSprinting(false);
+
+		// The keys move in eight directions relative to the view; take the one closest to the way to go.
+		// 0 = forwards, 2 = right, 4 = backwards, 6 = left.
+		int direction = Math.floorMod((int) Math.round(SmoothTurn.wrap(yawTo(dx, dz) - player.getYRot()) / 45.0), 8);
+		double heading = Math.toRadians(player.getYRot() + direction * 45.0);
+		double distance = Math.hypot(dx, dz);
+
+		if (dangerTowards(x() - Math.sin(heading) * distance, z() + Math.cos(heading) * distance)) {
+			press(false, false, false, false);
+			return;
+		}
+
+		press(direction == 7 || direction <= 1, direction >= 3 && direction <= 5,
+				direction >= 5, direction >= 1 && direction <= 3);
+	}
+
+	private void press(boolean forward, boolean back, boolean left, boolean right) {
+		LocalPlayer player = player();
+		client.options.keyUp.setDown(forward);
+		client.options.keyDown.setDown(back);
+		client.options.keyLeft.setDown(left);
+		client.options.keyRight.setDown(right);
 		client.options.keyJump.setDown(player.isInWater() || player.horizontalCollision && player.onGround());
 		walking = true;
-		return facing;
 	}
 
 	@Override
 	public void stopWalking() {
 		if (walking) {
 			client.options.keyUp.setDown(false);
+			client.options.keyDown.setDown(false);
+			client.options.keyLeft.setDown(false);
+			client.options.keyRight.setDown(false);
 			client.options.keyJump.setDown(false);
 			walking = false;
 		}

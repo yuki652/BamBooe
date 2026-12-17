@@ -1,18 +1,41 @@
 package com.autobamboo;
 
-import java.util.Set;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+
+import com.mojang.blaze3d.platform.InputConstants;
 
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.gui.components.EditBox;
+import net.minecraft.client.gui.components.events.ContainerEventHandler;
+import net.minecraft.client.gui.components.events.GuiEventListener;
+import net.minecraft.client.gui.screens.ChatScreen;
+import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.gui.screens.inventory.AbstractSignEditScreen;
+import net.minecraft.client.input.CharacterEvent;
+import net.minecraft.client.input.MouseButtonInfo;
 import net.minecraft.client.player.LocalPlayer;
-import net.minecraft.core.component.DataComponents;
+import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.inventory.AbstractContainerMenu;
+import net.minecraft.world.inventory.AnvilMenu;
 import net.minecraft.world.inventory.ContainerInput;
 import net.minecraft.world.inventory.Slot;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 
-/** Carries out {@link OrderCollector}'s clicks in the real menus. */
+/** Carries out {@link OrderCollector}'s clicks and typing in the real menus. */
 final class OrderPort implements OrderCollector.Port {
+	private static final int ANVIL_RESULT_SLOT = 2;
+	private static final int MAIN_INVENTORY_SIZE = 36;
+	private static final int STACK_SIZE = 64;
+	private static final List<String> YES = List.of("confirm", "accept", "submit", "done", "ยืนยัน", "ตกลง");
+	private static final List<String> NO = List.of("cancel", "back", "close", "exit", "ยกเลิก", "กลับ", "ปิด");
+	/** Many servers write their menus in small capitals. */
+	private static final String SMALL_CAPITALS = "ᴀʙᴄᴅᴇꜰɢʜɪᴊᴋʟᴍɴᴏᴘʀꜱᴛᴜᴠᴡʏᴢ";
+	private static final String NORMAL_LETTERS = "abcdefghijklmnoprstuvwyz";
+
 	private final Minecraft client;
 
 	OrderPort(Minecraft client) {
@@ -62,30 +85,9 @@ final class OrderPort implements OrderCollector.Port {
 			case MINECART -> stack.is(Items.CHEST_MINECART);
 			case BAMBOO -> stack.is(Items.BAMBOO);
 			case CHEST -> stack.is(Items.CHEST) || stack.is(Items.BARREL) || stack.is(Items.ENDER_CHEST);
+			case NAME_TAG -> stack.is(Items.NAME_TAG);
+			case CONFIRM -> !stack.isEmpty() && mentions(stack.getHoverName().getString(), YES);
 		};
-	}
-
-	@Override
-	public int findBamboo(Set<Integer> except, boolean realOnly) {
-		AbstractContainerMenu menu = client.player.containerMenu;
-		int best = NONE;
-		int bestCount = 0;
-
-		for (int i = 0; i < menu.slots.size(); i++) {
-			if (except.contains(i) || !shows(i, OrderCollector.Icon.BAMBOO)) {
-				continue;
-			}
-
-			ItemStack stack = menu.slots.get(i).getItem();
-			boolean button = stack.has(DataComponents.LORE) || stack.has(DataComponents.CUSTOM_NAME);
-
-			if (stack.getCount() > bestCount && !(realOnly && button)) {
-				best = i;
-				bestCount = stack.getCount();
-			}
-		}
-
-		return best;
 	}
 
 	@Override
@@ -94,20 +96,173 @@ final class OrderPort implements OrderCollector.Port {
 	}
 
 	@Override
-	public void click(int slot, boolean shift) {
+	public void click(int slot) {
 		client.gameMode.handleContainerInput(client.player.containerMenu.containerId, slot, 0,
-				shift ? ContainerInput.QUICK_MOVE : ContainerInput.PICKUP, client.player);
+				ContainerInput.PICKUP, client.player);
 	}
 
 	@Override
-	public void closeMenu() {
+	public boolean canType() {
+		return isSign() || findEditBox() != null;
+	}
+
+	@Override
+	public void type(String text) {
+		if (isSign()) {
+			text.chars().forEach(letter -> screen().charTyped(new CharacterEvent(letter)));
+		} else {
+			findEditBox().setValue(text);
+		}
+	}
+
+	@Override
+	public boolean confirm() {
+		if (isSign()) {
+			screen().onClose(); // the same as its "Done" button: sends the text
+			return true;
+		}
+
+		if (client.player.containerMenu instanceof AnvilMenu) {
+			click(ANVIL_RESULT_SLOT);
+			return true;
+		}
+
+		Button button = findConfirmButton();
+
+		if (button == null) {
+			return false;
+		}
+
+		button.onPress(new MouseButtonInfo(InputConstants.MOUSE_BUTTON_LEFT, 0));
+		return true;
+	}
+
+	@Override
+	public boolean isAnythingOpen() {
+		return menuId() != NONE || canType();
+	}
+
+	@Override
+	public void closeTop() {
 		if (menuId() != NONE) {
 			client.player.closeContainer();
+		} else if (canType()) {
+			screen().onClose();
 		}
 	}
 
 	@Override
 	public int bambooCount() {
 		return RestockPort.countBamboo(client.player.getInventory());
+	}
+
+	@Override
+	public int bambooRoom() {
+		Inventory inventory = client.player.getInventory();
+		int room = 0;
+
+		for (int i = 0; i < MAIN_INVENTORY_SIZE; i++) {
+			ItemStack stack = inventory.getItem(i);
+
+			if (stack.isEmpty()) {
+				room += STACK_SIZE;
+			} else if (stack.is(Items.BAMBOO)) {
+				room += Math.max(0, STACK_SIZE - stack.getCount());
+			}
+		}
+
+		return room;
+	}
+
+	@Override
+	public String describeScreen() {
+		Screen screen = screen();
+
+		if (screen == null) {
+			return "ไม่มีหน้าต่างเปิดอยู่";
+		}
+
+		List<String> buttons = new ArrayList<>();
+
+		for (GuiEventListener part : parts(screen)) {
+			if (part instanceof Button button) {
+				buttons.add(button.getMessage().getString());
+			}
+		}
+
+		return "หน้าต่าง: " + screen.getTitle().getString() + ", ปุ่ม: " + buttons;
+	}
+
+	private Screen screen() {
+		return client.gui.screen();
+	}
+
+	private boolean isSign() {
+		return screen() instanceof AbstractSignEditScreen;
+	}
+
+	private EditBox findEditBox() {
+		// The chat also has a text field, but the player may simply be chatting.
+		if (screen() == null || screen() instanceof ChatScreen) {
+			return null;
+		}
+
+		for (GuiEventListener part : parts(screen())) {
+			if (part instanceof EditBox box) {
+				return box;
+			}
+		}
+
+		return null;
+	}
+
+	private Button findConfirmButton() {
+		if (screen() == null) {
+			return null;
+		}
+
+		Button other = null;
+
+		for (GuiEventListener part : parts(screen())) {
+			if (part instanceof Button button && button.active) {
+				String text = button.getMessage().getString();
+
+				if (mentions(text, YES)) {
+					return button;
+				}
+
+				if (other == null && !mentions(text, NO)) {
+					other = button;
+				}
+			}
+		}
+
+		return other;
+	}
+
+	/** Everything on the screen, including what sits inside scrolling areas. */
+	private static List<GuiEventListener> parts(ContainerEventHandler parent) {
+		List<GuiEventListener> parts = new ArrayList<>();
+
+		for (GuiEventListener child : parent.children()) {
+			parts.add(child);
+
+			if (child instanceof ContainerEventHandler container) {
+				parts.addAll(parts(container));
+			}
+		}
+
+		return parts;
+	}
+
+	static boolean mentions(String text, List<String> words) {
+		StringBuilder plain = new StringBuilder();
+
+		for (char letter : text.toLowerCase(Locale.ROOT).toCharArray()) {
+			int index = SMALL_CAPITALS.indexOf(letter);
+			plain.append(index < 0 ? letter : NORMAL_LETTERS.charAt(index));
+		}
+
+		return words.stream().anyMatch(word -> plain.indexOf(word) >= 0);
 	}
 }

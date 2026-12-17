@@ -26,6 +26,9 @@ public interface Body {
 	 */
 	boolean walkTowards(double x, double z);
 
+	/** Walk there without turning round: the view moves to where this block will be seen from there. */
+	void stepBack(double x, double z, Cell next);
+
 	void stopWalking();
 
 	/** Start (or keep) turning smoothly towards the top of this block. */

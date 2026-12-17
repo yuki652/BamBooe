@@ -8,8 +8,9 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Walks the region in lanes five blocks wide. For every row: step one block past it, turn around,
- * plant the middle block plus two on each side in one sweep, then move on to the next row.
+ * Walks the region in lanes five blocks wide. At the start of a lane: step one block past the first
+ * row, turn around and plant the middle block plus two on each side in one sweep. From then on keep
+ * facing that way and step backwards, planting row after row.
  */
 public final class Planter {
 	public enum State { RUNNING, DONE, OUT_OF_BAMBOO, STUCK }
@@ -30,6 +31,8 @@ public final class Planter {
 
 	private static final double ARRIVE = 0.3;
 	private static final double DRIFTED = 0.7;
+	/** Longer gaps in a lane are walked forwards. */
+	private static final double MAX_STEP_BACK = 4.0;
 
 	/** a = coordinate along the walking direction, b = coordinate across it. */
 	private record Row(int a, int dir, int minB, int maxB) {
@@ -53,6 +56,8 @@ public final class Planter {
 	private State state = State.RUNNING;
 
 	private boolean planting;
+	/** The row planted last, while the player still stands behind it facing it; otherwise null. */
+	private Row facingRow;
 	private int timer;
 	private long ticks;
 
@@ -78,6 +83,7 @@ public final class Planter {
 	public void resume() {
 		state = State.RUNNING;
 		planting = false;
+		facingRow = null;
 		timer = 0;
 		failedRows = 0;
 		tries.clear();
@@ -146,7 +152,7 @@ public final class Planter {
 
 		if (!planting) {
 			if (distance > ARRIVE) {
-				walk(todo, standA, row.centerB());
+				walk(row, todo, standA, row.centerB());
 				return;
 			}
 
@@ -154,6 +160,7 @@ public final class Planter {
 			resetWalk();
 			failedRows = 0;
 			planting = true;
+			facingRow = row;
 			// Turn round towards the row straight away.
 			if (!todo.isEmpty()) {
 				body.lookAtTop(todo.getFirst());
@@ -193,7 +200,7 @@ public final class Planter {
 		}
 	}
 
-	private void walk(List<Cell> todo, int targetA, int targetB) {
+	private void walk(Row row, List<Cell> todo, int targetA, int targetB) {
 		int targetX = alongX ? targetA : targetB;
 		int targetZ = alongX ? targetB : targetA;
 
@@ -221,7 +228,9 @@ public final class Planter {
 		}
 
 		if (ticksWithoutProgress <= STUCK_TICKS && !body.dangerTowards(point[0] + 0.5, point[1] + 0.5)) {
-			if (!body.walkTowards(point[0] + 0.5, point[1] + 0.5)) {
+			if (canStepBack(row, todo, targetA, targetB)) {
+				body.stepBack(point[0] + 0.5, point[1] + 0.5, todo.getFirst());
+			} else if (!body.walkTowards(point[0] + 0.5, point[1] + 0.5)) {
 				ticksWithoutProgress = 0; // turning on the spot is not being stuck
 			}
 
@@ -241,6 +250,17 @@ public final class Planter {
 				nextRow();
 			}
 		}
+	}
+
+	/** Is the next place to stand straight behind the player, in the same lane as the row just planted? */
+	private boolean canStepBack(Row row, List<Cell> todo, int targetA, int targetB) {
+		if (facingRow == null || facingRow.dir != row.dir || facingRow.minB != row.minB
+				|| todo.isEmpty() || route.size() != 1 || reroutes > 0) {
+			return false;
+		}
+
+		double behind = (targetA + 0.5 - posA()) * row.dir;
+		return behind > 0 && behind <= MAX_STEP_BACK && Math.abs(targetB + 0.5 - posB()) <= DRIFTED;
 	}
 
 	private double distanceTo(int[] point) {
@@ -343,8 +363,8 @@ public final class Planter {
 	}
 
 	/**
-	 * From one end of the row to the other, so that turning round, planting and turning back is one
-	 * continuous movement. The side alternates so the player does not keep spinning the same way.
+	 * From one end of the row to the other. The next row starts at the end where this one stopped, so
+	 * the view can stay there while stepping back.
 	 */
 	private static List<Integer> plantingOrder(Row row) {
 		List<Integer> order = new ArrayList<>();
