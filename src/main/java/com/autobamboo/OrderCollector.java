@@ -35,10 +35,12 @@ final class OrderCollector implements Restock {
 	/** Give up when the expected menu or icon has not shown up after this long. */
 	private static final int TIMEOUT = 100;
 	/** Pause after a menu appears, so its contents have arrived. */
-	private static final int SETTLE_TICKS = 10;
+	private static final int SETTLE_TICKS = 2;
 	private static final int SHIFT_CHEST_TICKS = 50;
-	private static final int CHECK_TICKS = 15;
-	private static final int CLOSE_TICKS = 10;
+	private static final int CHECK_TIMEOUT = 30;
+	private static final int CLOSE_EVERY = 4;
+	/** The server may open the previous page again after closing one; wait until nothing comes back. */
+	private static final int CLOSED_TICKS = 10;
 
 	private final Port port;
 	private final int stacks;
@@ -48,6 +50,8 @@ final class OrderCollector implements Restock {
 	private int settled;
 	private int taken;
 	private int countBefore;
+	private int countAtStart;
+	private int closedFor;
 	private String problem;
 	private Result result = Result.RUNNING;
 
@@ -77,6 +81,7 @@ final class OrderCollector implements Restock {
 		switch (phase) {
 			case COMMAND -> {
 				countBefore = port.bambooCount();
+				countAtStart = countBefore;
 				port.command("order");
 				enter(Phase.OPENING);
 			}
@@ -92,13 +97,7 @@ final class OrderCollector implements Restock {
 			case CHEST -> step(Icon.CHEST, Phase.COLLECT, "ไม่เจอรูปกล่องในเมนูออเดอร์ไผ่");
 			case COLLECT -> collect();
 			case CHECK -> check();
-			case CLOSE -> {
-				if (ticks == 1) {
-					port.closeMenu();
-				} else if (ticks >= CLOSE_TICKS) {
-					result = taken > 0 ? Result.READY : Result.FAILED;
-				}
-			}
+			case CLOSE -> closeAll();
 		}
 
 		return result;
@@ -138,12 +137,11 @@ final class OrderCollector implements Restock {
 	}
 
 	private void check() {
-		if (ticks < CHECK_TICKS) {
-			return;
-		}
-
 		if (port.bambooCount() <= countBefore) {
-			giveUp("หยิบไผ่ไม่ได้ (ช่องเก็บของเต็ม?)");
+			if (ticks > CHECK_TIMEOUT) {
+				giveUp("หยิบไผ่ไม่ได้ (ช่องเก็บของเต็ม?)");
+			}
+
 			return;
 		}
 
@@ -155,6 +153,30 @@ final class OrderCollector implements Restock {
 			enter(Phase.CHECK);
 		} else {
 			enter(Phase.CLOSE);
+		}
+	}
+
+	/** Like pressing E again and again until every page is gone. */
+	private void closeAll() {
+		if (port.menuId() != Port.NONE) {
+			closedFor = 0;
+
+			if (ticks % CLOSE_EVERY == 1) {
+				port.closeMenu();
+			}
+
+			if (ticks > TIMEOUT) {
+				problem = "ปิดเมนูไม่หมด";
+				result = Result.FAILED;
+			}
+		} else if (++closedFor >= CLOSED_TICKS) {
+			// Count again: the server may have taken back what seemed to be picked up.
+			if (port.bambooCount() > countAtStart) {
+				result = Result.READY;
+			} else {
+				problem = problem != null ? problem : "เซิร์ฟเวอร์ไม่ให้หยิบไผ่";
+				result = Result.FAILED;
+			}
 		}
 	}
 

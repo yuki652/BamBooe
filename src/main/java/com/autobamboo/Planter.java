@@ -19,6 +19,8 @@ public final class Planter {
 	private static final int RETRY_TICKS = 5;
 	/** How long after placing to check that the bamboo is really there. */
 	private static final int VERIFY_TICKS = 30;
+	/** Finished rows to skip in one tick, so a huge region does not freeze the game. */
+	private static final int MAX_ROWS_PER_TICK = 500;
 	private static final int MAX_PASSES = 5;
 	private static final int STUCK_TICKS = 40;
 	private static final int MAX_REROUTES = 3;
@@ -94,14 +96,19 @@ public final class Planter {
 			return;
 		}
 
-		while (index < rows.size()) {
+		for (int looked = 0; index < rows.size(); looked++) {
+			if (looked >= MAX_ROWS_PER_TICK) {
+				return;
+			}
+
 			Row row = rows.get(index);
 			List<Cell> todo = new ArrayList<>();
 			boolean unknown = false;
 
 			for (int b : plantingOrder(row)) {
 				Cell cell = scan(row.a, b);
-				unknown |= cell.status() == Cell.Status.UNKNOWN;
+				// Later rounds only fix what is known to be missing.
+				unknown |= pass == 1 && cell.status() == Cell.Status.UNKNOWN;
 
 				if (cell.status() == Cell.Status.PENDING && !gaveUp(cell)) {
 					todo.add(cell);
@@ -261,6 +268,8 @@ public final class Planter {
 
 			if (now.status() == Cell.Status.PENDING && !gaveUp(now)) {
 				missedRow = Math.min(missedRow, check.row);
+			} else if (now.status() == Cell.Status.PLANTED) {
+				tries.remove(key(now));
 			}
 		}
 

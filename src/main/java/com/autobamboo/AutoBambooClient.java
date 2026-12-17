@@ -27,7 +27,12 @@ import net.fabricmc.loader.api.FabricLoader;
 
 public final class AutoBambooClient implements ClientModInitializer {
 	private static final double MARK_DISTANCE = 20.0;
-	private static final int MAX_AREA = 20_000;
+	/** Only a memory safeguard (2000 x 2000 blocks). */
+	private static final int MAX_AREA = 4_000_000;
+	/** The whole region is scanned at least this many ticks apart, and less often the larger it is. */
+	private static final int MIN_SCAN_TICKS = 20;
+	private static final int AREA_PER_SCAN_TICK = 4000;
+	private static final int NEAR_SCAN_RADIUS = 8;
 	private static final int MAX_HEIGHT = 16;
 	private static final int DEFAULT_SPEED = 5;
 	private static final int DEFAULT_RESTOCK = 1;
@@ -38,12 +43,16 @@ public final class AutoBambooClient implements ClientModInitializer {
 	private static final int MODE_ORDER = 2;
 	private static final String MODE_FILE = "autobamboo-restock-mode.txt";
 	private static final String RESTOCK_FILE = "autobamboo-restock.txt";
+	private static final int CLOSE_MENUS_TICKS = 100;
+	private static final int CLOSE_EVERY = 4;
 	private static final int REFRESH_TICKS = 5;
 
 	private final BlockPos[] marks = new BlockPos[2];
 
 	private ClientLevel markedLevel;
 	private Region region;
+	private Progress progress;
+	private int scanTimer;
 	private PlayerBody body;
 	private Planter planter;
 	/** The planter is kept while stopped, so /plant start can carry on from the same place. */
@@ -54,6 +63,8 @@ public final class AutoBambooClient implements ClientModInitializer {
 	private int restockMode = MODE_STOCK;
 	/** Set only while fetching bamboo. */
 	private Restock restocker;
+	/** While above zero, a late menu from /order is closed again instead of waited for. */
+	private int closeMenusFor;
 	private int refreshTimer;
 
 	@Override
@@ -122,6 +133,7 @@ public final class AutoBambooClient implements ClientModInitializer {
 				+ pos.getX() + " " + pos.getY() + " " + pos.getZ()));
 
 		region = null;
+		progress = null;
 
 		if (marks[0] != null && marks[1] != null) {
 			Region marked = Region.of(marks[0].getX(), marks[0].getY(), marks[0].getZ(),
@@ -133,8 +145,10 @@ public final class AutoBambooClient implements ClientModInitializer {
 				source.sendError(Component.literal("[ไผ่] สองจุดสูงต่างกันเกินไป (สูงสุด " + MAX_HEIGHT + " บล็อก)"));
 			} else {
 				region = marked;
+				progress = new Progress(region, (x, z) -> WorldScanner.scan(markedLevel, marked, x, z));
+				scanWholeRegion();
 				source.sendFeedback(Component.literal("[ไผ่] พื้นที่ " + region.sizeX() + " x " + region.sizeZ()
-						+ " ต้องปลูก " + pendingCells().size() + " บล็อก พิมพ์ /plant start เพื่อเริ่ม"));
+						+ " ต้องปลูก " + progress.left() + " บล็อก พิมพ์ /plant start เพื่อเริ่ม"));
 			}
 		}
 
@@ -271,11 +285,19 @@ public final class AutoBambooClient implements ClientModInitializer {
 			return;
 		}
 
+		if (closeMenusFor > 0) {
+			closeMenusFor--;
+		}
+
 		if (running) {
 			if (!player.isAlive()) {
 				pause();
 			} else if (player.containerMenu != player.inventoryMenu) {
 				body.stopWalking(); // a chest or similar is open: wait
+
+				if (closeMenusFor % CLOSE_EVERY == 1) {
+					player.closeContainer();
+				}
 			} else {
 				body.updateTurn();
 				planter.tick();
@@ -285,6 +307,10 @@ public final class AutoBambooClient implements ClientModInitializer {
 					return;
 				}
 			}
+		}
+
+		if (progress != null && --scanTimer <= 0) {
+			scanWholeRegion();
 		}
 
 		if (--refreshTimer <= 0) {
@@ -309,6 +335,7 @@ public final class AutoBambooClient implements ClientModInitializer {
 			return;
 		}
 
+		closeMenusFor = restocker instanceof OrderCollector ? CLOSE_MENUS_TICKS : 0;
 		String problem = restocker.problem();
 		restocker = null;
 
@@ -355,39 +382,33 @@ public final class AutoBambooClient implements ClientModInitializer {
 		}));
 	}
 
-	/** Rebuilds the blue squares from what is really in the world; returns how many are left. */
-	private int refreshHighlight() {
-		refreshTimer = REFRESH_TICKS;
-		List<Cell> cells = pendingCells();
-		HighlightRenderer.show(cells);
-		return cells.size();
+	private void scanWholeRegion() {
+		progress.scanAll();
+		scanTimer = (int) Math.max(MIN_SCAN_TICKS, region.area() / AREA_PER_SCAN_TICK);
 	}
 
-	private List<Cell> pendingCells() {
-		List<Cell> cells = new ArrayList<>();
+	/** Redraws the blue squares from what is really in the world; returns how many are left in all. */
+	private int refreshHighlight() {
+		refreshTimer = REFRESH_TICKS;
 
-		if (region == null) {
-			// Only one corner so far: show just that block.
-			for (BlockPos mark : marks) {
-				if (mark != null) {
-					cells.add(new Cell(mark.getX(), mark.getY(), mark.getZ(), Cell.Status.PENDING));
-				}
-			}
-
-			return cells;
+		if (progress != null) {
+			BlockPos player = Minecraft.getInstance().player.blockPosition();
+			progress.scanAround(player.getX(), player.getZ(), NEAR_SCAN_RADIUS);
+			HighlightRenderer.show(progress.strips());
+			return progress.left();
 		}
 
-		for (int x = region.minX(); x <= region.maxX(); x++) {
-			for (int z = region.minZ(); z <= region.maxZ(); z++) {
-				Cell cell = WorldScanner.scan(markedLevel, region, x, z);
+		// Only one corner so far: show just that block.
+		List<Progress.Strip> squares = new ArrayList<>();
 
-				if (cell.status() == Cell.Status.PENDING) {
-					cells.add(cell);
-				}
+		for (BlockPos mark : marks) {
+			if (mark != null) {
+				squares.add(new Progress.Strip(mark.getX(), mark.getY(), mark.getZ(), 1));
 			}
 		}
 
-		return cells;
+		HighlightRenderer.show(squares);
+		return squares.size();
 	}
 
 	private void pause() {
@@ -396,6 +417,7 @@ public final class AutoBambooClient implements ClientModInitializer {
 		}
 
 		restocker = null;
+		closeMenusFor = 0;
 		running = false;
 	}
 
@@ -412,6 +434,7 @@ public final class AutoBambooClient implements ClientModInitializer {
 		marks[1] = null;
 		markedLevel = null;
 		region = null;
+		progress = null;
 		HighlightRenderer.show(List.of());
 	}
 }

@@ -16,10 +16,11 @@ final class HighlightRenderer {
 	private static final int COLOR = 0x60208CFF; // ARGB
 	private static final double LIFT = 0.02;
 	private static final double INSET = 0.04;
-	private static final double MAX_DISTANCE_SQ = 96.0 * 96.0;
+	/** Up to this far every block gets its own square; beyond that a row is drawn as one piece, which is much faster. */
+	private static final int SINGLE_SQUARES = 32;
 
 	/** Immutable snapshot: rendering must not read live game data. */
-	private static volatile List<Cell> cells = List.of();
+	private static volatile List<Progress.Strip> strips = List.of();
 
 	private HighlightRenderer() { }
 
@@ -27,12 +28,12 @@ final class HighlightRenderer {
 		LevelRenderEvents.COLLECT_SUBMITS.register(HighlightRenderer::render);
 	}
 
-	static void show(List<Cell> newCells) {
-		cells = List.copyOf(newCells);
+	static void show(List<Progress.Strip> newStrips) {
+		strips = List.copyOf(newStrips);
 	}
 
 	private static void render(LevelRenderContext context) {
-		List<Cell> snapshot = cells;
+		List<Progress.Strip> snapshot = strips;
 
 		if (snapshot.isEmpty()) {
 			return;
@@ -40,17 +41,34 @@ final class HighlightRenderer {
 
 		Vec3 camera = context.levelState().cameraRenderState.pos;
 		context.submitNodeCollector().submitCustomGeometry(context.poseStack(), RenderTypes.debugFilledBox(), (pose, buffer) -> {
-			for (Cell cell : snapshot) {
-				double x = cell.x() - camera.x;
-				double y = cell.y() + 1 + LIFT - camera.y;
-				double z = cell.z() - camera.z;
+			for (Progress.Strip strip : snapshot) {
+				int end = strip.x() + strip.length();
+				int nearFrom = end;
+				int nearTo = end;
 
-				if (x * x + z * z <= MAX_DISTANCE_SQ) {
-					square(pose, buffer, (float) (x + INSET), (float) y, (float) (z + INSET),
-							(float) (x + 1 - INSET), (float) (z + 1 - INSET));
+				if (Math.abs(strip.z() - camera.z) <= SINGLE_SQUARES) {
+					int cameraX = (int) Math.floor(camera.x);
+					nearFrom = Math.clamp(cameraX - SINGLE_SQUARES, strip.x(), end);
+					nearTo = Math.clamp(cameraX + SINGLE_SQUARES, strip.x(), end);
 				}
+
+				piece(pose, buffer, camera, strip, strip.x(), nearFrom);
+
+				for (int x = nearFrom; x < nearTo; x++) {
+					piece(pose, buffer, camera, strip, x, x + 1);
+				}
+
+				piece(pose, buffer, camera, strip, nearTo, end);
 			}
 		});
+	}
+
+	private static void piece(PoseStack.Pose pose, VertexConsumer buffer, Vec3 camera, Progress.Strip strip, int fromX, int toX) {
+		if (fromX < toX) {
+			double z = strip.z() - camera.z;
+			square(pose, buffer, (float) (fromX + INSET - camera.x), (float) (strip.y() + 1 + LIFT - camera.y), (float) (z + INSET),
+					(float) (toX - INSET - camera.x), (float) (z + 1 - INSET));
+		}
 	}
 
 	private static void square(PoseStack.Pose pose, VertexConsumer buffer, float x1, float y, float z1, float x2, float z2) {
