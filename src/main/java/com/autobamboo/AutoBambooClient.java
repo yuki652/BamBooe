@@ -34,6 +34,9 @@ public final class AutoBambooClient implements ClientModInitializer {
 	private static final int MAX_RESTOCK = 27;
 	private static final double MAX_START_DISTANCE = 100.0;
 	private static final String SPEED_FILE = "autobamboo-speed.txt";
+	private static final int MODE_STOCK = 1;
+	private static final int MODE_ORDER = 2;
+	private static final String MODE_FILE = "autobamboo-restock-mode.txt";
 	private static final String RESTOCK_FILE = "autobamboo-restock.txt";
 	private static final int REFRESH_TICKS = 5;
 
@@ -48,13 +51,15 @@ public final class AutoBambooClient implements ClientModInitializer {
 	private int speed = DEFAULT_SPEED;
 	/** Stacks to take per trip; 0 switches restocking off. */
 	private int restockStacks = DEFAULT_RESTOCK;
+	private int restockMode = MODE_STOCK;
 	/** Set only while fetching bamboo. */
-	private Restocker restocker;
+	private Restock restocker;
 	private int refreshTimer;
 
 	@Override
 	public void onInitializeClient() {
 		speed = loadNumber(SPEED_FILE, 1, 10, DEFAULT_SPEED);
+		restockMode = loadNumber(MODE_FILE, MODE_STOCK, MODE_ORDER, MODE_STOCK);
 		restockStacks = loadNumber(RESTOCK_FILE, 0, MAX_RESTOCK, DEFAULT_RESTOCK);
 		HighlightRenderer.register();
 		ClientCommandRegistrationCallback.EVENT.register((dispatcher, buildContext) -> registerCommands(dispatcher));
@@ -86,6 +91,10 @@ public final class AutoBambooClient implements ClientModInitializer {
 					context.getSource().sendFeedback(Component.literal("[ไผ่] ล้างมาร์คแล้ว"));
 					return 1;
 				})));
+
+		dispatcher.register(ClientCommands.literal("restock")
+				.then(ClientCommands.literal("1").executes(context -> changeMode(context.getSource(), MODE_STOCK)))
+				.then(ClientCommands.literal("2").executes(context -> changeMode(context.getSource(), MODE_ORDER))));
 
 		dispatcher.register(ClientCommands.literal("plant")
 				.then(ClientCommands.literal("start").executes(context -> start(context.getSource())))
@@ -200,11 +209,29 @@ public final class AutoBambooClient implements ClientModInitializer {
 		return 1;
 	}
 
+	private int changeMode(FabricClientCommandSource source, int mode) {
+		restockMode = mode;
+		saveNumber(source, MODE_FILE, mode);
+
+		if (restockStacks == 0) {
+			restockStacks = DEFAULT_RESTOCK; // it was switched off
+			saveNumber(source, RESTOCK_FILE, restockStacks);
+		}
+
+		source.sendFeedback(Component.literal("[ไผ่] เติมไผ่แบบที่ " + mode + ": " + modeName()
+				+ " หยิบครั้งละ " + restockStacks + " สแตก"));
+		return 1;
+	}
+
+	private String modeName() {
+		return restockMode == MODE_ORDER ? "/order" : "/home stock";
+	}
+
 	private int changeRestock(FabricClientCommandSource source, int stacks) {
 		restockStacks = stacks;
 		saveNumber(source, RESTOCK_FILE, stacks);
 		source.sendFeedback(Component.literal(stacks == 0 ? "[ไผ่] ปิดการเติมไผ่อัตโนมัติแล้ว"
-				: "[ไผ่] ไผ่หมดแล้วจะไป /home stock หยิบครั้งละ " + stacks + " สแตก"));
+				: "[ไผ่] ไผ่หมดแล้วจะใช้ " + modeName() + " หยิบครั้งละ " + stacks + " สแตก"));
 		return 1;
 	}
 
@@ -276,9 +303,9 @@ public final class AutoBambooClient implements ClientModInitializer {
 		}
 
 		body.updateTurn();
-		Restocker.Result result = restocker.tick();
+		Restock.Result result = restocker.tick();
 
-		if (result == Restocker.Result.RUNNING) {
+		if (result == Restock.Result.RUNNING) {
 			return;
 		}
 
@@ -289,7 +316,7 @@ public final class AutoBambooClient implements ClientModInitializer {
 			markedLevel = level; // a new object after travelling through another dimension
 		}
 
-		if (result == Restocker.Result.READY) {
+		if (result == Restock.Result.READY) {
 			planter.resume();
 			player.sendSystemMessage(Component.literal("[ไผ่] เติมไผ่แล้ว ปลูกต่อ"));
 		} else {
@@ -307,8 +334,10 @@ public final class AutoBambooClient implements ClientModInitializer {
 
 		if (state == Planter.State.OUT_OF_BAMBOO && restockStacks > 0) {
 			HighlightRenderer.show(List.of()); // the squares would be meaningless while away
-			restocker = new Restocker(new RestockPort(Minecraft.getInstance(), body), restockStacks);
-			player.sendSystemMessage(Component.literal("[ไผ่] ไผ่หมด ไปเติมที่ /home stock"));
+			restocker = restockMode == MODE_ORDER
+					? new OrderCollector(new OrderPort(Minecraft.getInstance()), restockStacks)
+					: new Restocker(new RestockPort(Minecraft.getInstance(), body), restockStacks);
+			player.sendSystemMessage(Component.literal("[ไผ่] ไผ่หมด กำลังเติมด้วย " + modeName()));
 			return;
 		}
 

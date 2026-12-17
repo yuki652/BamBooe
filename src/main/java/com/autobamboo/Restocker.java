@@ -4,7 +4,7 @@ package com.autobamboo;
  * One trip for more bamboo: /home stock, wait, open a barrel, shift-click bamboo, /back, wait.
  * Free of Minecraft types, like {@link Planter}, so it can be simulated.
  */
-final class Restocker {
+final class Restocker implements Restock {
 	/** What the trip needs from the game. */
 	interface Port {
 		void command(String command);
@@ -29,8 +29,6 @@ final class Restocker {
 
 		int bambooCount();
 	}
-
-	enum Result { RUNNING, READY, FAILED }
 
 	private enum Phase { GO_HOME, ARRIVE, AIM, OPENING, TAKE, TAKEN, CLOSE, GO_BACK, RETURN }
 
@@ -59,12 +57,13 @@ final class Restocker {
 		this.stacks = stacks;
 	}
 
-	/** Why it failed, for the player. */
-	String problem() {
+	@Override
+	public String problem() {
 		return problem;
 	}
 
-	Result tick() {
+	@Override
+	public Result tick() {
 		if (result != Result.RUNNING) {
 			return result;
 		}

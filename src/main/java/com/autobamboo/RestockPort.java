@@ -136,7 +136,10 @@ final class RestockPort implements Restocker.Port {
 
 	@Override
 	public int bambooCount() {
-		Inventory inventory = client.player.getInventory();
+		return countBamboo(client.player.getInventory());
+	}
+
+	static int countBamboo(Inventory inventory) {
 		int count = 0;
 
 		for (int i = 0; i < MAIN_INVENTORY_SIZE; i++) {
