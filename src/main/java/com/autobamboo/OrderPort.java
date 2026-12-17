@@ -1,7 +1,10 @@
 package com.autobamboo;
 
+import java.util.Set;
+
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.core.component.DataComponents;
 import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.inventory.ContainerInput;
 import net.minecraft.world.inventory.Slot;
@@ -60,6 +63,29 @@ final class OrderPort implements OrderCollector.Port {
 			case BAMBOO -> stack.is(Items.BAMBOO);
 			case CHEST -> stack.is(Items.CHEST) || stack.is(Items.BARREL) || stack.is(Items.ENDER_CHEST);
 		};
+	}
+
+	@Override
+	public int findBamboo(Set<Integer> except, boolean realOnly) {
+		AbstractContainerMenu menu = client.player.containerMenu;
+		int best = NONE;
+		int bestCount = 0;
+
+		for (int i = 0; i < menu.slots.size(); i++) {
+			if (except.contains(i) || !shows(i, OrderCollector.Icon.BAMBOO)) {
+				continue;
+			}
+
+			ItemStack stack = menu.slots.get(i).getItem();
+			boolean button = stack.has(DataComponents.LORE) || stack.has(DataComponents.CUSTOM_NAME);
+
+			if (stack.getCount() > bestCount && !(realOnly && button)) {
+				best = i;
+				bestCount = stack.getCount();
+			}
+		}
+
+		return best;
 	}
 
 	@Override
