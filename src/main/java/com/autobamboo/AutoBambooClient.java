@@ -74,7 +74,7 @@ public final class AutoBambooClient implements ClientModInitializer {
 
 	@Override
 	public void onInitializeClient() {
-		speed = loadNumber(SPEED_FILE, 1, 10, DEFAULT_SPEED);
+		speed = loadNumber(SPEED_FILE, 1, PlayerBody.NO_LOOK_SPEED, DEFAULT_SPEED);
 		restockMode = loadNumber(MODE_FILE, MODE_STOCK, MODE_ORDER, MODE_STOCK);
 		orderAmount = loadNumber(AMOUNT_FILE, 1, MAX_ORDER_AMOUNT, DEFAULT_ORDER_AMOUNT);
 		restockStacks = loadNumber(RESTOCK_FILE, 0, MAX_RESTOCK, DEFAULT_RESTOCK);
@@ -131,8 +131,8 @@ public final class AutoBambooClient implements ClientModInitializer {
 						.then(ClientCommands.argument("stacks", IntegerArgumentType.integer(0, MAX_RESTOCK)).executes(context ->
 								changeRestock(context.getSource(), IntegerArgumentType.getInteger(context, "stacks")))))
 				.then(ClientCommands.literal("speed")
-						.then(ClientCommands.argument("1-10", IntegerArgumentType.integer(1, 10)).executes(context ->
-								changeSpeed(context.getSource(), IntegerArgumentType.getInteger(context, "1-10"))))));
+						.then(ClientCommands.argument("1-11", IntegerArgumentType.integer(1, PlayerBody.NO_LOOK_SPEED)).executes(context ->
+								changeSpeed(context.getSource(), IntegerArgumentType.getInteger(context, "1-11"))))));
 	}
 
 	private int mark(FabricClientCommandSource source, int index) {
@@ -230,7 +230,9 @@ public final class AutoBambooClient implements ClientModInitializer {
 		}
 
 		saveNumber(source, SPEED_FILE, speed);
-		source.sendFeedback(Component.literal("[ไผ่] ความเร็วหันกล้อง: " + speed + " (1 = ช้านุ่ม, 10 = เร็ว)"));
+		source.sendFeedback(Component.literal(speed >= PlayerBody.NO_LOOK_SPEED
+				? "[ไผ่] ความเร็ว 11: วิ่งไปข้างหน้า ปลูกแถวละ 5 ช่องโดยไม่หยุดและไม่หันกล้อง"
+				: "[ไผ่] ความเร็วหันกล้อง: " + speed + " (1 = ช้านุ่ม, 10 = เร็ว, 11 = ปลูกไม่หัน)"));
 		return 1;
 	}
 

@@ -36,8 +36,15 @@ final class PlayerBody implements Body {
 		setSpeed(speed);
 	}
 
+	/** Speed 11: walk like speed 10, but plant without turning the view towards each block. */
+	static final int NO_LOOK_SPEED = 11;
+
+	private boolean noLook;
+	private boolean sprint;
+
 	void setSpeed(int speed) {
-		turn = new SmoothTurn(speed);
+		noLook = speed >= NO_LOOK_SPEED;
+		turn = new SmoothTurn(Math.min(speed, 10));
 	}
 
 	/** Called every frame, and every tick in case the window is not being drawn. */
@@ -103,12 +110,12 @@ final class PlayerBody implements Body {
 		LocalPlayer player = player();
 		float yaw = yawTo(x - x(), z - z());
 		turn.aimAt(yaw, WALK_PITCH);
-		player.setSprinting(false);
 		boolean facing = Math.abs(SmoothTurn.wrap(yaw - player.getYRot())) < WALK_ANGLE;
 		// Also look where the body is really heading: it may still be a little off near lava or a cliff.
 		double heading = Math.toRadians(player.getYRot());
 		double distance = Math.hypot(x - x(), z - z());
 		boolean safe = !dangerTowards(x() - Math.sin(heading) * distance, z() + Math.cos(heading) * distance);
+		player.setSprinting(sprint && facing && safe);
 		press(facing && safe, false, false, false);
 		return facing;
 	}
@@ -122,7 +129,9 @@ final class PlayerBody implements Body {
 		Vec3 target = topOf(next);
 		double lookX = target.x - eyeThere.x;
 		double lookZ = target.z - eyeThere.z;
-		turn.aimAt(yawTo(lookX, lookZ), -Math.toDegrees(Math.atan2(target.y - eyeThere.y, Math.hypot(lookX, lookZ))));
+		if (!noLook) {
+			turn.aimAt(yawTo(lookX, lookZ), -Math.toDegrees(Math.atan2(target.y - eyeThere.y, Math.hypot(lookX, lookZ))));
+		}
 		player.setSprinting(false);
 
 		// The keys move in eight directions relative to the view; take the one closest to the way to go.
@@ -151,8 +160,19 @@ final class PlayerBody implements Body {
 	}
 
 	@Override
+	public void setSprinting(boolean sprint) {
+		this.sprint = sprint;
+	}
+
+	@Override
+	public boolean plantsWhileRunning() {
+		return noLook;
+	}
+
+	@Override
 	public void stopWalking() {
 		if (walking) {
+			player().setSprinting(false);
 			client.options.keyUp.setDown(false);
 			client.options.keyDown.setDown(false);
 			client.options.keyLeft.setDown(false);
@@ -164,11 +184,17 @@ final class PlayerBody implements Body {
 
 	@Override
 	public void lookAtTop(Cell cell) {
-		turn.aimAt(yawToTop(cell), pitchToTop(cell));
+		if (!noLook) {
+			turn.aimAt(yawToTop(cell), pitchToTop(cell));
+		}
 	}
 
 	@Override
 	public boolean isLookingAtTop(Cell cell) {
+		if (noLook) {
+			return true;
+		}
+
 		return Math.abs(SmoothTurn.wrap(yawToTop(cell) - player().getYRot())) < PLACE_ANGLE
 				&& Math.abs(pitchToTop(cell) - player().getXRot()) < PLACE_ANGLE;
 	}

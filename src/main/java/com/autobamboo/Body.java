@@ -31,6 +31,12 @@ public interface Body {
 
 	void stopWalking();
 
+	/** Run instead of walk on the next walkTowards. */
+	void setSprinting(boolean sprint);
+
+	/** Speed 11: run along the lane and plant without looking. */
+	boolean plantsWhileRunning();
+
 	/** Start (or keep) turning smoothly towards the top of this block. */
 	void lookAtTop(Cell cell);
 

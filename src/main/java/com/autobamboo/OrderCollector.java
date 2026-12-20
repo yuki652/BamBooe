@@ -28,7 +28,8 @@ final class OrderCollector implements Restock {
 		/** Is there something on the screen to type into? */
 		boolean canType();
 
-		void type(String text);
+		/** Adds one letter to what is typed so far. */
+		void typeLetter(char letter);
 
 		/** Presses the confirm button that belongs to the text; false when there is none. */
 		boolean confirm();
@@ -51,16 +52,20 @@ final class OrderCollector implements Restock {
 	private enum Phase { COMMAND, OPENING, MINECART, BAMBOO, CHEST, NAME_TAG, TYPE, CONFIRM, RECEIVE, CLOSE }
 
 	/** Give up when the expected menu or icon has not shown up after this long. */
-	private static final int TIMEOUT = 100;
+	private static final int TIMEOUT = 200;
 	/** Pause after a menu appears, so its contents have arrived. */
-	private static final int SETTLE_TICKS = 2;
-	private static final int TYPE_TICKS = 4;
-	private static final int CONFIRM_TICKS = 5;
+	private static final int SETTLE_TICKS = 16;
+	/** Wait this long after the input appears before typing. */
+	private static final int TYPE_TICKS = 20;
+	/** One letter every this many ticks. */
+	private static final int LETTER_TICKS = 5;
+	/** Wait this long after the last letter before confirming. */
+	private static final int CONFIRM_TICKS = 20;
 	/** Go on when the amount of bamboo has not changed for this long. */
-	private static final int STEADY_TICKS = 6;
-	private static final int CLOSE_EVERY = 4;
+	private static final int STEADY_TICKS = 10;
+	private static final int CLOSE_EVERY = 8;
 	/** The server may open the previous page again after closing one; wait until nothing comes back. */
-	private static final int CLOSED_TICKS = 10;
+	private static final int CLOSED_TICKS = 15;
 
 	private final Port port;
 	private final int wanted;
@@ -69,6 +74,8 @@ final class OrderCollector implements Restock {
 	private int ticks;
 	private int settled;
 	private int amount;
+	private String text = "";
+	private int typedLetters;
 	private int countAtStart;
 	private int lastCount;
 	private int steady;
@@ -154,8 +161,18 @@ final class OrderCollector implements Restock {
 		settled = port.canType() ? settled + 1 : 0;
 
 		if (settled >= TYPE_TICKS) {
-			port.type(Integer.toString(amount));
-			enter(Phase.CONFIRM);
+			if (typedLetters == 0) {
+				text = Integer.toString(amount);
+			}
+
+			if ((settled - TYPE_TICKS) % LETTER_TICKS == 0) {
+				port.typeLetter(text.charAt(typedLetters++));
+
+				if (typedLetters == text.length()) {
+					typedLetters = 0;
+					enter(Phase.CONFIRM);
+				}
+			}
 		} else if (ticks > TIMEOUT) {
 			giveUp("กด name tag แล้วไม่เจอช่องพิมพ์จำนวน (" + port.describeScreen() + ")");
 		}

@@ -41,6 +41,14 @@ public final class Planter {
 		}
 	}
 
+	/** Rows of one lane, in walking order. */
+	private record Lane(List<Row> rows) { }
+
+	/** Planting while running: only rows at least this far behind the player, so it never runs into them. */
+	private static final double RUN_BEHIND = 0.9;
+	/** Planting while running: at most one row per tick. */
+	private static final int RUN_PLACES_PER_TICK = 5;
+
 	private final Region region;
 	private final Body body;
 	private final boolean alongX;
@@ -56,6 +64,12 @@ public final class Planter {
 	private State state = State.RUNNING;
 
 	private boolean planting;
+	private final List<Lane> lanes = new ArrayList<>();
+	private int laneIndex;
+	private boolean laneStarted;
+	/** Set once every lane was run through, or running is not possible; leftovers are then planted the normal way. */
+	private boolean runDone;
+	private boolean inRun;
 	/** The row planted last, while the player still stands behind it facing it; otherwise null. */
 	private Row facingRow;
 	private int timer;
@@ -73,6 +87,16 @@ public final class Planter {
 		this.body = body;
 		this.alongX = alongX;
 		this.rows = planRows();
+
+		for (Row row : rows) {
+			Lane last = lanes.isEmpty() ? null : lanes.getLast();
+
+			if (last == null || last.rows.getFirst().minB != row.minB || last.rows.getFirst().dir != row.dir) {
+				lanes.add(new Lane(new ArrayList<>()));
+			}
+
+			lanes.getLast().rows.add(row);
+		}
 	}
 
 	public State state() {
@@ -84,6 +108,7 @@ public final class Planter {
 		state = State.RUNNING;
 		planting = false;
 		facingRow = null;
+		laneStarted = false;
 		timer = 0;
 		failedRows = 0;
 		tries.clear();
@@ -99,6 +124,11 @@ public final class Planter {
 
 		if (timer > 0) {
 			timer--;
+			return;
+		}
+
+		if (!runDone && body.plantsWhileRunning()) {
+			runTick();
 			return;
 		}
 
@@ -139,6 +169,130 @@ public final class Planter {
 		}
 
 		finishPass();
+	}
+
+	/** Speed 11: run along each lane and plant the rows that were just passed. */
+	private void runTick() {
+		inRun = true;
+
+		if (laneIndex >= lanes.size()) {
+			endRun();
+			return;
+		}
+
+		List<Row> lane = lanes.get(laneIndex).rows;
+		Row first = null;
+
+		for (Row row : lane) {
+			if (hasWork(row)) {
+				first = row;
+				break;
+			}
+		}
+
+		if (first == null) {
+			nextLane();
+			return;
+		}
+
+		int dir = first.dir;
+		int center = first.centerB();
+
+		if (!laneStarted) {
+			int startA = first.a - dir;
+
+			if (Math.hypot(startA + 0.5 - posA(), center + 0.5 - posB()) > ARRIVE) {
+				body.setSprinting(false);
+				walk(first, List.of(), startA, center);
+				return;
+			}
+
+			resetWalk();
+			laneStarted = true;
+		}
+
+		if (!plantBehind(lane)) {
+			return; // out of bamboo
+		}
+
+		int endA = lane.getLast().a + 2 * dir;
+
+		if ((posA() - (endA + 0.5)) * dir >= -ARRIVE) {
+			nextLane();
+			return;
+		}
+
+		body.setSprinting(true);
+		walk(first, List.of(), endA, center);
+	}
+
+	private boolean hasWork(Row row) {
+		for (int b = row.minB; b <= row.maxB; b++) {
+			Cell cell = scan(row.a, b);
+
+			if (cell.status() == Cell.Status.UNKNOWN || cell.status() == Cell.Status.PENDING && !gaveUp(cell)) {
+				return true;
+			}
+		}
+
+		return false;
+	}
+
+	/** Places up to one row's worth of bamboo behind the player; false when the bamboo ran out. */
+	private boolean plantBehind(List<Row> lane) {
+		int placedNow = 0;
+
+		for (Row row : lane) {
+			double behind = (posA() - (row.a + 0.5)) * row.dir;
+
+			if (behind < RUN_BEHIND || behind > 5.0) {
+				continue;
+			}
+
+			for (int b = row.minB; b <= row.maxB; b++) {
+				Cell cell = scan(row.a, b);
+
+				if (cell.status() != Cell.Status.PENDING || gaveUp(cell) || !body.canReach(cell)) {
+					continue;
+				}
+
+				switch (body.holdBamboo()) {
+					case EMPTY -> {
+						finish(State.OUT_OF_BAMBOO);
+						return false;
+					}
+					case WAIT -> {
+						return true;
+					}
+					case READY -> {
+						tries.merge(key(cell), 1, Integer::sum);
+						body.place(cell);
+
+						if (++placedNow >= RUN_PLACES_PER_TICK) {
+							return true;
+						}
+					}
+				}
+			}
+		}
+
+		return true;
+	}
+
+	private void nextLane() {
+		laneIndex++;
+		laneStarted = false;
+		resetWalk();
+	}
+
+	/** Everything was run through; what is still missing is planted the normal way. */
+	private void endRun() {
+		runDone = true;
+		inRun = false;
+		index = 0;
+		body.setSprinting(false);
+		body.stopWalking();
+		resetWalk();
 	}
 
 	private void work(Row row, List<Cell> todo, int standA) {
@@ -240,7 +394,12 @@ public final class Planter {
 		body.stopWalking();
 		route = null;
 
-		if (++reroutes > MAX_REROUTES) {
+		if (inRun && ++reroutes > MAX_REROUTES) {
+			endRun(); // something is in the way: give up running and walk instead
+			return;
+		}
+
+		if (!inRun && ++reroutes > MAX_REROUTES) {
 			// Leave this row; several in a row means the player is really stuck.
 			todo.forEach(this::giveUp);
 

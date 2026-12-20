@@ -107,11 +107,12 @@ final class OrderPort implements OrderCollector.Port {
 	}
 
 	@Override
-	public void type(String text) {
+	public void typeLetter(char letter) {
 		if (isSign()) {
-			text.chars().forEach(letter -> screen().charTyped(new CharacterEvent(letter)));
-		} else {
-			findEditBox().setValue(text);
+			screen().charTyped(new CharacterEvent(letter));
+		} else if (findEditBox() != null) {
+			EditBox box = findEditBox();
+			box.setValue(box.getValue() + letter);
 		}
 	}
 
