@@ -46,8 +46,12 @@ public final class Planter {
 
 	/** Planting while running: only rows at least this far behind the player, so it never runs into them. */
 	private static final double RUN_BEHIND = 0.9;
-	/** Planting while running: at most one row per tick. */
-	private static final int RUN_PLACES_PER_TICK = 5;
+	/** Planting while running: one block per tick; more at once makes the server take them back. */
+	private static final int RUN_PLACES_PER_TICK = 1;
+	/** Slow from running to walking when this many blocks behind are still waiting. */
+	private static final int RUN_BACKLOG = 3;
+	/** Stop for a moment when a waiting block is about to get out of reach. */
+	private static final double RUN_LAST_CHANCE = 2.6;
 	private static final double RUN_ARRIVE = 1.0;
 
 	private final Region region;
@@ -217,14 +221,47 @@ public final class Planter {
 			return; // out of bamboo
 		}
 
+		// Keep the pace the planting can follow: run, walk, or wait a moment.
+		int backlog = 0;
+		boolean lastChance = false;
+
+		for (Row row : lane) {
+			double behind = (posA() - (row.a + 0.5)) * row.dir;
+
+			if (behind < RUN_BEHIND || behind > 5.0) {
+				continue;
+			}
+
+			for (int b = row.minB; b <= row.maxB; b++) {
+				Cell cell = scan(row.a, b);
+
+				if (cell.status() == Cell.Status.PENDING && !gaveUp(cell) && body.canReach(cell)) {
+					backlog++;
+					lastChance |= behind >= RUN_LAST_CHANCE;
+				}
+			}
+		}
+
+
 		int endA = lane.getLast().a + 2 * dir;
 
+		// At the end of the lane: finish planting what is still behind, then go on.
 		if ((posA() - (endA + 0.5)) * dir >= -ARRIVE) {
-			nextLane();
+			if (backlog > 0) {
+				body.stopWalking();
+			} else {
+				nextLane();
+			}
+
 			return;
 		}
 
-		body.setSprinting(true);
+		if (lastChance) {
+			body.stopWalking();
+			return;
+		}
+
+		body.setSprinting(backlog < RUN_BACKLOG);
 		walk(first, List.of(), endA, center);
 	}
 
