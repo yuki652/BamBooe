@@ -48,6 +48,8 @@ public final class Planter {
 	private static final double RUN_BEHIND = 0.9;
 	/** Planting while running: one block per tick; more at once makes the server take them back. */
 	private static final int RUN_PLACES_PER_TICK = 1;
+	/** Ticks between two blocks while running: 2 = one every 0.1 seconds. */
+	private static final int RUN_PLACE_INTERVAL = 2;
 	/** Slow from running to walking when this many blocks behind are still waiting. */
 	private static final int RUN_BACKLOG = 3;
 	/** Stop for a moment when a waiting block is about to get out of reach. */
@@ -75,6 +77,7 @@ public final class Planter {
 	/** Set once every lane was run through, or running is not possible; leftovers are then planted the normal way. */
 	private boolean runDone;
 	private boolean inRun;
+	private int runCooldown;
 	/** The row planted last, while the player still stands behind it facing it; otherwise null. */
 	private Row facingRow;
 	private int timer;
@@ -279,6 +282,11 @@ public final class Planter {
 
 	/** Places up to one row's worth of bamboo behind the player; false when the bamboo ran out. */
 	private boolean plantBehind(List<Row> lane) {
+		if (runCooldown > 0) {
+			runCooldown--;
+			return true;
+		}
+
 		int placedNow = 0;
 
 		for (Row row : lane) {
@@ -306,6 +314,7 @@ public final class Planter {
 					case READY -> {
 						tries.merge(key(cell), 1, Integer::sum);
 						body.place(cell);
+						runCooldown = RUN_PLACE_INTERVAL - 1;
 
 						if (++placedNow >= RUN_PLACES_PER_TICK) {
 							return true;
@@ -385,6 +394,10 @@ public final class Planter {
 				tries.merge(key(cell), 1, Integer::sum);
 				body.place(cell);
 				placed.add(new Placed(cell, index, ticks));
+
+				if (body.plantsWhileRunning()) {
+					timer = RUN_PLACE_INTERVAL - 1; // no turning in between: keep the same pace as when running
+				}
 
 				if (body.scan(cell.x(), cell.z()).status() == Cell.Status.PENDING) {
 					timer = RETRY_TICKS; // nothing happened: don't use up all tries at once

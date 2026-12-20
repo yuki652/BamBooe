@@ -4,6 +4,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 
+import org.lwjgl.sdl.SDLKeyboard;
+
 import com.mojang.blaze3d.platform.InputConstants;
 
 import net.minecraft.client.Minecraft;
@@ -15,6 +17,7 @@ import net.minecraft.client.gui.screens.ChatScreen;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.inventory.AbstractSignEditScreen;
 import net.minecraft.client.input.CharacterEvent;
+import net.minecraft.client.input.KeyEvent;
 import net.minecraft.client.input.MouseButtonInfo;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.world.entity.player.Inventory;
@@ -104,6 +107,21 @@ final class OrderPort implements OrderCollector.Port {
 	@Override
 	public boolean canType() {
 		return isSign() || findEditBox() != null;
+	}
+
+	@Override
+	public void backspace() {
+		if (isSign()) {
+			int key = InputConstants.KEY_BACKSPACE;
+			screen().keyPressed(new KeyEvent(key, SDLKeyboard.SDL_GetKeyFromScancode(key, (short) 0, false), 0));
+		} else if (findEditBox() != null) {
+			EditBox box = findEditBox();
+			String value = box.getValue();
+
+			if (!value.isEmpty()) {
+				box.setValue(value.substring(0, value.length() - 1));
+			}
+		}
 	}
 
 	@Override

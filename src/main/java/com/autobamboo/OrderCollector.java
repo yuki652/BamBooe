@@ -28,6 +28,9 @@ final class OrderCollector implements Restock {
 		/** Is there something on the screen to type into? */
 		boolean canType();
 
+		/** Like pressing Backspace once in the text input. */
+		void backspace();
+
 		/** Adds one letter to what is typed so far. */
 		void typeLetter(char letter);
 
@@ -161,11 +164,18 @@ final class OrderCollector implements Restock {
 		settled = port.canType() ? settled + 1 : 0;
 
 		if (settled >= TYPE_TICKS) {
-			if (typedLetters == 0) {
-				text = Integer.toString(amount);
+			int step = settled - TYPE_TICKS;
+
+			if (step == 0) {
+				if (typedLetters == 0) {
+					text = Integer.toString(amount);
+					port.backspace(); // clear what the server put there first
+				}
+
+				return;
 			}
 
-			if ((settled - TYPE_TICKS) % LETTER_TICKS == 0) {
+			if (step % LETTER_TICKS == 0) {
 				port.typeLetter(text.charAt(typedLetters++));
 
 				if (typedLetters == text.length()) {
