@@ -46,14 +46,17 @@ public final class Planter {
 
 	/** Planting while running: only rows at least this far behind the player, so it never runs into them. */
 	private static final double RUN_BEHIND = 0.9;
-	/** Planting while running: one block per tick; more at once makes the server take them back. */
-	private static final int RUN_PLACES_PER_TICK = 1;
-	/** Ticks between two blocks while running: 2 = one every 0.1 seconds. */
-	private static final int RUN_PLACE_INTERVAL = 2;
-	/** Slow from running to walking when this many blocks behind are still waiting. */
+	/**
+	 * Ticks between two blocks at speed 11: 1.4 ticks = 0.07 seconds. The game runs in steps of 0.05
+	 * seconds, so the gaps alternate between 0.05 and 0.1 seconds and average out at 0.07.
+	 */
+	private static final double RUN_PLACE_TICKS = 1.4;
+	/** Let go of "forward" for a moment when this many blocks behind are still waiting. */
 	private static final int RUN_BACKLOG = 3;
-	/** Stop for a moment when a waiting block is about to get out of reach. */
+	/** ...or when a waiting block is about to get out of reach. */
 	private static final double RUN_LAST_CHANCE = 2.6;
+	/** Blocks ahead checked for danger while running. */
+	private static final int RUN_LOOK_AHEAD = 2;
 	private static final double RUN_ARRIVE = 1.0;
 
 	private final Region region;
@@ -77,7 +80,10 @@ public final class Planter {
 	/** Set once every lane was run through, or running is not possible; leftovers are then planted the normal way. */
 	private boolean runDone;
 	private boolean inRun;
-	private int runCooldown;
+	/** Tick from which the next block may be placed at speed 11. */
+	private double nextPlaceAt;
+	/** Running direction in the current lane. */
+	private int runDir;
 	/** The row planted last, while the player still stands behind it facing it; otherwise null. */
 	private Row facingRow;
 	private int timer;
@@ -179,7 +185,10 @@ public final class Planter {
 		finishPass();
 	}
 
-	/** Speed 11: run along each lane and plant the rows that were just passed. */
+	/**
+	 * Speed 11: run through each lane once, planting the rows that were just passed. The player never
+	 * stands still: when planting falls behind, "forward" is let go for a moment and the player coasts.
+	 */
 	private void runTick() {
 		inRun = true;
 
@@ -189,24 +198,24 @@ public final class Planter {
 		}
 
 		List<Row> lane = lanes.get(laneIndex).rows;
-		Row first = null;
-
-		for (Row row : lane) {
-			if (hasWork(row)) {
-				first = row;
-				break;
-			}
-		}
-
-		if (first == null) {
-			nextLane();
-			return;
-		}
-
-		int dir = first.dir;
-		int center = first.centerB();
+		int dir = lane.getFirst().dir;
+		int center = lane.getFirst().centerB();
 
 		if (!laneStarted) {
+			Row first = null;
+
+			for (Row row : lane) {
+				if (hasWork(row, true, true)) {
+					first = row;
+					break;
+				}
+			}
+
+			if (first == null) {
+				nextLane();
+				return;
+			}
+
 			int startA = first.a - dir;
 
 			// Run there too, and carry straight on without stopping.
@@ -218,18 +227,18 @@ public final class Planter {
 
 			resetWalk();
 			laneStarted = true;
+			runDir = dir;
 		}
 
 		if (!plantBehind(lane)) {
 			return; // out of bamboo
 		}
 
-		// Keep the pace the planting can follow: run, walk, or wait a moment.
 		int backlog = 0;
 		boolean lastChance = false;
 
 		for (Row row : lane) {
-			double behind = (posA() - (row.a + 0.5)) * row.dir;
+			double behind = (posA() - (row.a + 0.5)) * runDir;
 
 			if (behind < RUN_BEHIND || behind > 5.0) {
 				continue;
@@ -245,13 +254,11 @@ public final class Planter {
 			}
 		}
 
+		int endA = lane.getLast().a + 2 * runDir;
 
-		int endA = lane.getLast().a + 2 * dir;
-
-		// At the end of the lane: finish planting what is still behind, then go on.
-		if ((posA() - (endA + 0.5)) * dir >= -ARRIVE) {
+		if ((posA() - (endA + 0.5)) * runDir >= -RUN_ARRIVE) {
 			if (backlog > 0) {
-				body.stopWalking();
+				body.stopWalking(); // end of the lane: plant what is left behind first
 			} else {
 				nextLane();
 			}
@@ -259,20 +266,40 @@ public final class Planter {
 			return;
 		}
 
-		if (lastChance) {
-			body.stopWalking();
+		// Lava, a drop or a wall just ahead: leave this lane to the careful walking at the end.
+		for (int step = 1; step <= RUN_LOOK_AHEAD; step++) {
+			int aheadA = (int) Math.floor(posA()) + step * runDir;
+
+			if ((endA - aheadA) * runDir > 0 && body.feetLevel(alongX ? aheadA : center, alongX ? center : aheadA,
+					(int) Math.floor(body.y() + 0.2)) == Body.NO_FLOOR) {
+				body.stopWalking();
+
+				if (backlog == 0) {
+					nextLane();
+				}
+
+				return;
+			}
+		}
+
+		if (lastChance || backlog >= RUN_BACKLOG) {
+			body.stopWalking(); // coast: the player keeps sliding forward, just slower
 			return;
 		}
 
-		body.setSprinting(backlog < RUN_BACKLOG);
-		walk(first, List.of(), endA, center);
+		body.setSprinting(true);
+		walk(lane.getFirst(), List.of(), endA, center);
 	}
 
-	private boolean hasWork(Row row) {
+	private boolean hasWork(Row row, boolean withCenter, boolean unknownToo) {
 		for (int b = row.minB; b <= row.maxB; b++) {
+			if (b == row.centerB() && !withCenter) {
+				continue;
+			}
+
 			Cell cell = scan(row.a, b);
 
-			if (cell.status() == Cell.Status.UNKNOWN || cell.status() == Cell.Status.PENDING && !gaveUp(cell)) {
+			if (unknownToo && cell.status() == Cell.Status.UNKNOWN || cell.status() == Cell.Status.PENDING && !gaveUp(cell)) {
 				return true;
 			}
 		}
@@ -280,17 +307,16 @@ public final class Planter {
 		return false;
 	}
 
-	/** Places up to one row's worth of bamboo behind the player; false when the bamboo ran out. */
+	/** Places at most one block behind the player; false when the bamboo ran out. */
 	private boolean plantBehind(List<Row> lane) {
-		if (runCooldown > 0) {
-			runCooldown--;
+		if (ticks < nextPlaceAt) {
 			return true;
 		}
 
-		int placedNow = 0;
-
-		for (Row row : lane) {
-			double behind = (posA() - (row.a + 0.5)) * row.dir;
+		// The row furthest behind first: it is the next to get out of reach.
+		for (int i = 0; i < lane.size(); i++) {
+			Row row = runDir == lane.getFirst().dir ? lane.get(i) : lane.get(lane.size() - 1 - i);
+			double behind = (posA() - (row.a + 0.5)) * runDir;
 
 			if (behind < RUN_BEHIND || behind > 5.0) {
 				continue;
@@ -314,17 +340,19 @@ public final class Planter {
 					case READY -> {
 						tries.merge(key(cell), 1, Integer::sum);
 						body.place(cell);
-						runCooldown = RUN_PLACE_INTERVAL - 1;
-
-						if (++placedNow >= RUN_PLACES_PER_TICK) {
-							return true;
-						}
+						placedNow();
+						return true;
 					}
 				}
 			}
 		}
 
 		return true;
+	}
+
+	/** Next block at speed 11 in 0.07 seconds on average; never two in the same tick. */
+	private void placedNow() {
+		nextPlaceAt = Math.max(nextPlaceAt + RUN_PLACE_TICKS, ticks + RUN_PLACE_TICKS - 1.0);
 	}
 
 	private void nextLane() {
@@ -387,6 +415,11 @@ public final class Planter {
 			return;
 		}
 
+		// No turning in between at speed 11: keep the same pace as when running.
+		if (body.plantsWhileRunning() && ticks < nextPlaceAt) {
+			return;
+		}
+
 		switch (body.holdBamboo()) {
 			case EMPTY -> finish(State.OUT_OF_BAMBOO);
 			case WAIT -> timer = 1;
@@ -395,9 +428,7 @@ public final class Planter {
 				body.place(cell);
 				placed.add(new Placed(cell, index, ticks));
 
-				if (body.plantsWhileRunning()) {
-					timer = RUN_PLACE_INTERVAL - 1; // no turning in between: keep the same pace as when running
-				}
+				placedNow();
 
 				if (body.scan(cell.x(), cell.z()).status() == Cell.Status.PENDING) {
 					timer = RETRY_TICKS; // nothing happened: don't use up all tries at once
