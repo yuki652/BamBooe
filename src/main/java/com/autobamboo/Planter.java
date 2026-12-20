@@ -48,6 +48,7 @@ public final class Planter {
 	private static final double RUN_BEHIND = 0.9;
 	/** Planting while running: at most one row per tick. */
 	private static final int RUN_PLACES_PER_TICK = 5;
+	private static final double RUN_ARRIVE = 1.0;
 
 	private final Region region;
 	private final Body body;
@@ -201,8 +202,9 @@ public final class Planter {
 		if (!laneStarted) {
 			int startA = first.a - dir;
 
-			if (Math.hypot(startA + 0.5 - posA(), center + 0.5 - posB()) > ARRIVE) {
-				body.setSprinting(false);
+			// Run there too, and carry straight on without stopping.
+			if (Math.hypot(startA + 0.5 - posA(), center + 0.5 - posB()) > RUN_ARRIVE) {
+				body.setSprinting(true);
 				walk(first, List.of(), startA, center);
 				return;
 			}

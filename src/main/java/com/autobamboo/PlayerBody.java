@@ -115,7 +115,9 @@ final class PlayerBody implements Body {
 		double heading = Math.toRadians(player.getYRot());
 		double distance = Math.hypot(x - x(), z - z());
 		boolean safe = !dangerTowards(x() - Math.sin(heading) * distance, z() + Math.cos(heading) * distance);
-		player.setSprinting(sprint && facing && safe);
+		boolean run = sprint && facing && safe;
+		player.setSprinting(run);
+		client.options.keySprint.setDown(run); // as if holding Ctrl, so the game keeps running
 		press(facing && safe, false, false, false);
 		return facing;
 	}
@@ -173,6 +175,7 @@ final class PlayerBody implements Body {
 	public void stopWalking() {
 		if (walking) {
 			player().setSprinting(false);
+			client.options.keySprint.setDown(false);
 			client.options.keyUp.setDown(false);
 			client.options.keyDown.setDown(false);
 			client.options.keyLeft.setDown(false);
