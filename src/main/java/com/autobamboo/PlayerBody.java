@@ -36,14 +36,20 @@ final class PlayerBody implements Body {
 		setSpeed(speed);
 	}
 
-	/** Speed 11: walk like speed 10, but plant without turning the view towards each block. */
+	/** Speeds 11 to 13: run and plant without turning the view towards each block. */
 	static final int NO_LOOK_SPEED = 11;
+	static final int MAX_SPEED = 13;
+	/** Seconds between two blocks at speeds 11, 12 and 13. */
+	private static final double[] RUN_PLACE_SECONDS = {0.1, 0.07, 0.05};
+
+	private double placeSeconds = RUN_PLACE_SECONDS[0];
 
 	private boolean noLook;
 	private boolean sprint;
 
 	void setSpeed(int speed) {
 		noLook = speed >= NO_LOOK_SPEED;
+		placeSeconds = RUN_PLACE_SECONDS[Math.clamp(speed - NO_LOOK_SPEED, 0, RUN_PLACE_SECONDS.length - 1)];
 		turn = new SmoothTurn(Math.min(speed, 10));
 	}
 
@@ -164,6 +170,11 @@ final class PlayerBody implements Body {
 	@Override
 	public void setSprinting(boolean sprint) {
 		this.sprint = sprint;
+	}
+
+	@Override
+	public double placeSeconds() {
+		return placeSeconds;
 	}
 
 	@Override

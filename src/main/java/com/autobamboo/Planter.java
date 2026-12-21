@@ -46,11 +46,10 @@ public final class Planter {
 
 	/** Planting while running: only rows at least this far behind the player, so it never runs into them. */
 	private static final double RUN_BEHIND = 0.9;
-	/**
-	 * Ticks between two blocks at speed 11: 1.4 ticks = 0.07 seconds. The game runs in steps of 0.05
-	 * seconds, so the gaps alternate between 0.05 and 0.1 seconds and average out at 0.07.
-	 */
-	private static final double RUN_PLACE_TICKS = 1.4;
+	/** One game tick is 0.05 seconds: gaps like 0.07 alternate between 0.05 and 0.1 and average out. */
+	private static final double SECONDS_PER_TICK = 0.05;
+	/** Gaps below one tick place several blocks in the same tick, up to one row. */
+	private static final int MAX_PLACES_PER_TICK = 5;
 	/** Let go of "forward" for a moment when this many blocks behind are still waiting. */
 	private static final int RUN_BACKLOG = 3;
 	/** ...or when a waiting block is about to get out of reach. */
@@ -313,6 +312,8 @@ public final class Planter {
 			return true;
 		}
 
+		int placedThisTick = 0;
+
 		// The row furthest behind first: it is the next to get out of reach.
 		for (int i = 0; i < lane.size(); i++) {
 			Row row = runDir == lane.getFirst().dir ? lane.get(i) : lane.get(lane.size() - 1 - i);
@@ -341,7 +342,10 @@ public final class Planter {
 						tries.merge(key(cell), 1, Integer::sum);
 						body.place(cell);
 						placedNow();
-						return true;
+
+						if (ticks < nextPlaceAt || ++placedThisTick >= MAX_PLACES_PER_TICK) {
+							return true;
+						}
 					}
 				}
 			}
@@ -352,7 +356,9 @@ public final class Planter {
 
 	/** Next block at speed 11 in 0.07 seconds on average; never two in the same tick. */
 	private void placedNow() {
-		nextPlaceAt = Math.max(nextPlaceAt + RUN_PLACE_TICKS, ticks + RUN_PLACE_TICKS - 1.0);
+		double gap = body.placeSeconds() / SECONDS_PER_TICK;
+		// From one tick up, never two blocks in the same tick.
+		nextPlaceAt = Math.max(nextPlaceAt + gap, ticks + (gap >= 1.0 ? Math.max(gap - 1.0, 1.0e-6) : gap - 1.0));
 	}
 
 	private void nextLane() {

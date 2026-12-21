@@ -37,6 +37,9 @@ public interface Body {
 	/** Speed 11: run along the lane and plant without looking. */
 	boolean plantsWhileRunning();
 
+	/** Speeds 11 to 13: seconds between two blocks. */
+	double placeSeconds();
+
 	/** Start (or keep) turning smoothly towards the top of this block. */
 	void lookAtTop(Cell cell);
 
