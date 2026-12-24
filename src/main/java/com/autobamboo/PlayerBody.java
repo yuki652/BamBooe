@@ -16,6 +16,8 @@ import net.minecraft.world.phys.Vec3;
 /** Drives the real player with the same actions as keyboard and mouse. */
 final class PlayerBody implements Body {
 	private static final double REACH = 4.4;
+	/** Keeps the aimed point this far inside the block's top. */
+	private static final double EDGE = 0.1;
 	private static final float WALK_PITCH = 25.0F;
 	/** Only walk when facing within this many degrees of the way to go. */
 	private static final double WALK_ANGLE = 8.0;
@@ -285,8 +287,14 @@ final class PlayerBody implements Body {
 		}
 	}
 
-	private static Vec3 topOf(Cell cell) {
-		return new Vec3(cell.x() + 0.5, cell.y() + 1.0, cell.z() + 0.5);
+	/**
+	 * The point on top of the block closest to the player: with rows nine blocks wide the outer blocks
+	 * are only just in reach when measured from their middle.
+	 */
+	private Vec3 topOf(Cell cell) {
+		Vec3 eye = player().getEyePosition();
+		return new Vec3(Math.clamp(eye.x, cell.x() + EDGE, cell.x() + 1.0 - EDGE), cell.y() + 1.0,
+				Math.clamp(eye.z, cell.z() + EDGE, cell.z() + 1.0 - EDGE));
 	}
 
 	private static float yawTo(double dx, double dz) {

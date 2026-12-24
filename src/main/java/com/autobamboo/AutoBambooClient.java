@@ -43,6 +43,7 @@ public final class AutoBambooClient implements ClientModInitializer {
 	private static final int MODE_ORDER = 2;
 	private static final int DEFAULT_ORDER_AMOUNT = 640;
 	private static final int MAX_ORDER_AMOUNT = 2304;
+	private static final int STACK_ITEMS = 64;
 	private static final String AMOUNT_FILE = "autobamboo-order-amount.txt";
 	private static final String MODE_FILE = "autobamboo-restock-mode.txt";
 	private static final String RESTOCK_FILE = "autobamboo-restock.txt";
@@ -252,7 +253,7 @@ public final class AutoBambooClient implements ClientModInitializer {
 	}
 
 	private String amountText() {
-		return restockMode == MODE_ORDER ? " ครั้งละ " + orderAmount + " อัน (เปลี่ยน: /restock 2 จำนวน)"
+		return restockMode == MODE_ORDER ? " ครั้งละ " + orderAmount + " อัน (" + orderAmount / STACK_ITEMS + " สแตก)"
 				: " ครั้งละ " + restockStacks + " สแตก";
 	}
 
@@ -262,6 +263,12 @@ public final class AutoBambooClient implements ClientModInitializer {
 
 	private int changeRestock(FabricClientCommandSource source, int stacks) {
 		restockStacks = stacks;
+
+		// The order menu asks for single items: the same number of stacks, as items.
+		if (stacks > 0) {
+			orderAmount = Math.min(stacks * STACK_ITEMS, MAX_ORDER_AMOUNT);
+			saveNumber(source, AMOUNT_FILE, orderAmount);
+		}
 		saveNumber(source, RESTOCK_FILE, stacks);
 		source.sendFeedback(Component.literal(stacks == 0 ? "[ไผ่] ปิดการเติมไผ่อัตโนมัติแล้ว"
 				: "[ไผ่] ไผ่หมดแล้วจะใช้ " + modeName() + amountText()));

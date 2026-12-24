@@ -8,14 +8,14 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Walks the region in lanes five blocks wide. At the start of a lane: step one block past the first
- * row, turn around and plant the middle block plus two on each side in one sweep. From then on keep
+ * Walks the region in lanes nine blocks wide. At the start of a lane: step one block past the first
+ * row, turn around and plant the middle block plus four on each side in one sweep. From then on keep
  * facing that way and step backwards, planting row after row.
  */
 public final class Planter {
 	public enum State { RUNNING, DONE, OUT_OF_BAMBOO, STUCK }
 
-	private static final int LANE_WIDTH = 5;
+	private static final int LANE_WIDTH = 9;
 	private static final int MAX_TRIES = 6;
 	private static final int RETRY_TICKS = 5;
 	/** How long after placing to check that the bamboo is really there. */
@@ -57,6 +57,7 @@ public final class Planter {
 	/** Blocks ahead checked for danger while running. */
 	private static final int RUN_LOOK_AHEAD = 2;
 	private static final double RUN_ARRIVE = 1.0;
+	private static final double RUN_SIDEWAYS = 0.3;
 
 	private final Region region;
 	private final Body body;
@@ -218,7 +219,9 @@ public final class Planter {
 			int startA = first.a - dir;
 
 			// Run there too, and carry straight on without stopping.
-			if (Math.hypot(startA + 0.5 - posA(), center + 0.5 - posB()) > RUN_ARRIVE) {
+			// Close to the middle column: from there the outer blocks of a nine-wide row are just in reach.
+			if (Math.hypot(startA + 0.5 - posA(), center + 0.5 - posB()) > RUN_ARRIVE
+					|| Math.abs(center + 0.5 - posB()) > RUN_SIDEWAYS) {
 				body.setSprinting(true);
 				walk(first, List.of(), startA, center);
 				return;
